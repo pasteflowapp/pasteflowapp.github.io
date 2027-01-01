@@ -155,7 +155,9 @@ cancel. A repository whose default branch is not `main` (for example `staging`) 
 - `deploy_workflows`: workflow files that deploy or write; they are never cancelled (the lint also detects obvious ones).
 - `weekly_minute_budget`: billed minutes allowed in a trailing 7 days; the daily cost check opens one P1 issue when a repo goes over.
 - `exceptions`: a justified exception names the rule ID, the file, a plain reason and an ISO `expires` date. The lint fails on a
-  missing field or an expired date. Review each one when it expires; do not just push the date out.
+  missing field or an expired date. Review each one when it expires; do not just push the date out. A change is checked against the
+  exceptions of the branch it goes to, so it cannot approve its own. The one thing read from the change itself is the row that replaces an
+  expired one, for the same rule and the same file; a removed row is accepted once its violation is gone.
 - `branch_hygiene`: `allowed_branches` (names or `fnmatch` patterns the creation ruleset allows), `janitor_workflow` (a file in
   `.github/workflows/`), `release_gate` (repository path of the script that refuses a release push while merged branches linger;
   required when `release_branches` is not empty, otherwise `""`). See Branch hygiene.

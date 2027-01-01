@@ -90,6 +90,8 @@ jobs:
           [ "$EVENT" = "push" ] && extra="--open-issues $REPO"
           if [ "$have_base" = 1 ]; then
             echo "== checker from the base commit"
+            # A base checker from before this option existed runs without it.
+            grep -q -- '--proposed-config' "$base/ci-cost-lint.py" && extra="$extra --proposed-config .github/ci-standard/config.json"
             python3 "$base/ci-cost-lint.py" --root . --changed-list "$RUNNER_TEMP/changed.txt" --config "$base/config.json" $extra || rc=1
           else
             echo "== no checker on the base commit (first install): using this change's version only"

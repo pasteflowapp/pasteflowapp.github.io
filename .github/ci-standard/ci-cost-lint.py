@@ -767,6 +767,32 @@ def load_config(path):
     return cfg, []
 
 
+def _expired(row):
+    try:
+        return datetime.date.fromisoformat(str(row.get("expires"))) < today()
+    except ValueError:
+        return False
+
+
+def renewed(cfg, proposed, findings):
+    """The base config, in which each EXPIRED exception is judged by the change under review (sunset-grove-social-engine#1518).
+
+    Without this the change that renews or removes an expired exception is refused by the very exception it repairs. The change's config is read
+    only for a row with the same rule and the same file: one such row replaces the expired one, no such row drops it once its violation is gone
+    too. Everything else on the base stays, and a row only the change has is never read, so a change cannot approve its own exception."""
+    theirs = [e for e in proposed.get("exceptions") or [] if isinstance(e, dict)]
+    rows = []
+    for row in cfg.get("exceptions") or []:
+        if isinstance(row, dict) and _expired(row):
+            same = [e for e in theirs if e.get("rule") == row.get("rule") and e.get("file") == row.get("file")]
+            if len(same) == 1:
+                row = same[0]
+            elif not same and not any(f.rule == row.get("rule") and row.get("file") in ("*", f.workflow) for f in findings):
+                continue
+        rows.append(row)
+    return dict(cfg, exceptions=rows)
+
+
 def apply_exceptions(findings, repo, cfg, config_problems):
     """Mark findings covered by a valid, unexpired exception. Returns CI000 findings for invalid or expired ones."""
     extra = [Finding(repo, "config.json", "CI000", "error", p) for p in config_problems]
@@ -901,8 +927,9 @@ def detect_repo(root):
     return env.split("/")[-1] if env else os.path.basename(os.path.abspath(root))
 
 
-def lint_repo(root, cfg, repo=None, config_problems=(), changed=None):
-    """changed: None lints everything as blocking; otherwise a set of repo-relative paths this change touched."""
+def lint_repo(root, cfg, repo=None, config_problems=(), changed=None, proposed=None):
+    """changed: None lints everything as blocking; otherwise a set of repo-relative paths this change touched. proposed: the change's own config
+    when cfg is the base's (renewed)."""
     repo = repo or detect_repo(root)
     wf_dir = os.path.join(root, ".github", "workflows")
     findings, n = [], 0
@@ -913,6 +940,8 @@ def lint_repo(root, cfg, repo=None, config_problems=(), changed=None):
                 with open(os.path.join(wf_dir, fn), encoding="utf-8") as fh:
                     findings.extend(lint_workflow(repo, fn, fh.read(), cfg))
     findings.extend(lint_branch_hygiene(root, repo, cfg))
+    if proposed:
+        cfg = renewed(cfg, proposed, findings)
     findings.extend(apply_exceptions(findings, repo, cfg, list(config_problems)))
     if changed is not None:
         touched_cfg = any(p.startswith(".github/ci-standard/") for p in changed)
@@ -1093,6 +1122,7 @@ def main(argv=None):
         "--repo", help="repository name (default: GITHUB_REPOSITORY or the folder name)"
     )
     ap.add_argument("--config", default=DEFAULT_CONFIG)
+    ap.add_argument("--proposed-config", help="with the base commit's --config: this change's config, read only to renew or drop an expired exception")
     ap.add_argument(
         "--changed",
         action="store_true",
@@ -1121,7 +1151,8 @@ def main(argv=None):
             with open(args.estimate_out, "w", encoding="utf-8") as fh:
                 fh.write(body)
     repo = args.repo or detect_repo(args.root)
-    findings, n = lint_repo(args.root, cfg, repo, problems, changed)
+    proposed = load_config(args.proposed_config)[0]   # missing or unreadable: the base's rows stay as they are
+    findings, n = lint_repo(args.root, cfg, repo, problems, changed, proposed)
 
     blocking = [f for f in findings if f.blocking]
     excepted = [f for f in findings if f.excepted]
